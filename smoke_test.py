@@ -33,7 +33,9 @@ B. Spatiotemporal interpolation (matches Tutorial 6: DLPFC interpolation)
      -> GenOT.OTutils.compute_emb_barycenter        (FGW on embeddings)
      -> GenOT.OTutils.update_embedding_barycenter
      -> Decoder forward at the interpolated positions
-     -> custom metric: marker discrimination ratio
+     -> GenOT.OTutils.interpolate_barycenter(block_size=100)
+                                                    (chunked OT, 4 blocks)
+     -> custom metric: marker discrimination ratio, for both OT paths
         = mean predicted marker expression at points in the correct quadrant
         / mean predicted marker expression at points in the wrong quadrants
         High values mean the interpolation chain put the right markers in
@@ -61,7 +63,8 @@ Synthetic data shape
 Pass thresholds
 ---------------
 - Task A: ARI >= 0.30 (typically lands at 1.0 with this synthetic signal)
-- Task B: discrimination_ratio >= 1.5 (typically 2.5 ~ 3.5)
+- Task B: discrimination_ratio >= 1.5 (typically 2.5 ~ 3.5), for the dense
+  and for the chunked OT
 Both thresholds are deliberately well below what the synthetic data should
 yield. They tolerate random init jitter but FAIL hard if any link in the
 chain "learns nothing".
@@ -281,6 +284,44 @@ def run_identification(device: torch.device) -> tuple[bool, dict]:
 # Task B: spatiotemporal interpolation
 # =============================================================================
 
+def marker_discrimination(Xb_s, reconstructed, n_per_side, marker_blocks):
+    """Threshold the decoded expression as in Tutorial 6 (cell 32) and return
+    (in-domain marker mean, out-of-domain marker mean, discrimination ratio),
+    where each interpolated point's domain is the quadrant of its barycenter
+    spatial coordinate Xb_s[i]."""
+    # Tutorial 6 cell 32 does the same thresholding: zero out weak signal,
+    # keep only strong markers per gene.
+    thresholds = reconstructed.max(axis=0) / 2
+    reconstructed_thr = reconstructed.copy()
+    for gi, t in enumerate(thresholds):
+        col = reconstructed_thr[:, gi]
+        col[col < t] = 0
+
+    # Use the barycenter's spatial coordinate to assign each interp point a
+    # ground-truth quadrant, then compare predicted expression in that
+    # quadrant's markers vs the other three quadrants' markers.
+    n_bary = len(Xb_s)
+    half = n_per_side / 2.0
+    bary_domain = ((Xb_s[:, 0] >= half).astype(int) * 2
+                   + (Xb_s[:, 1] >= half).astype(int))
+
+    in_signal = np.zeros(n_bary)
+    out_signal = np.zeros(n_bary)
+    for i in range(n_bary):
+        d = int(bary_domain[i])
+        in_signal[i] = reconstructed_thr[i, marker_blocks[d]].mean()
+        # Exclude the noise-tail (non-marker) genes from the comparison so
+        # the ratio is in-domain markers vs out-of-domain markers only.
+        other_marker_mask = np.zeros(reconstructed_thr.shape[1], dtype=bool)
+        for d2 in range(4):
+            if d2 != d:
+                other_marker_mask[marker_blocks[d2]] = True
+        out_signal[i] = reconstructed_thr[i, other_marker_mask].mean()
+    eps = 1e-9
+    discrim = (in_signal.mean() + eps) / (out_signal.mean() + eps)
+    return float(in_signal.mean()), float(out_signal.mean()), float(discrim)
+
+
 def run_interpolation(
     device: torch.device,
     n_per_side: int = 20,
@@ -413,44 +454,17 @@ def run_interpolation(
     if not np.isfinite(reconstructed).all():
         return False, {'reason': 'reconstructed expression contains non-finite values'}
 
-    # Tutorial 6 cell 32 does the same thresholding: zero out weak signal,
-    # keep only strong markers per gene.
-    thresholds = reconstructed.max(axis=0) / 2
-    reconstructed_thr = reconstructed.copy()
-    for gi, t in enumerate(thresholds):
-        col = reconstructed_thr[:, gi]
-        col[col < t] = 0
-
     # --- Metric: marker discrimination ratio --------------------------------
-    # Use the barycenter's spatial coordinate to assign each interp point a
-    # ground-truth quadrant, then compare predicted expression in that
-    # quadrant's markers vs the other three quadrants' markers.
-    half = n_per_side / 2.0
-    bary_domain = ((Xb_s[:, 0] >= half).astype(int) * 2
-                   + (Xb_s[:, 1] >= half).astype(int))
-
-    in_signal = np.zeros(n_bary)
-    out_signal = np.zeros(n_bary)
-    for i in range(n_bary):
-        d = int(bary_domain[i])
-        in_signal[i] = reconstructed_thr[i, marker_blocks[d]].mean()
-        # Exclude the noise-tail (non-marker) genes from the comparison so
-        # the ratio is in-domain markers vs out-of-domain markers only.
-        other_marker_mask = np.zeros(reconstructed_thr.shape[1], dtype=bool)
-        for d2 in range(4):
-            if d2 != d:
-                other_marker_mask[marker_blocks[d2]] = True
-        out_signal[i] = reconstructed_thr[i, other_marker_mask].mean()
-    eps = 1e-9
-    discrim = (in_signal.mean() + eps) / (out_signal.mean() + eps)
+    in_mean, out_mean, discrim = marker_discrimination(
+        Xb_s, reconstructed, n_per_side, marker_blocks)
 
     metrics = {
         'recon_shape': reconstructed.shape,
         'recon_mean': float(reconstructed.mean()),
         'recon_std': float(reconstructed.std()),
-        'in_domain_marker_mean': float(in_signal.mean()),
-        'out_domain_marker_mean': float(out_signal.mean()),
-        'discrimination_ratio': float(discrim),
+        'in_domain_marker_mean': in_mean,
+        'out_domain_marker_mean': out_mean,
+        'discrimination_ratio': discrim,
         'wall_s': time.time() - t_b,
     }
     print('[B.metrics]')
@@ -462,11 +476,35 @@ def run_interpolation(
     # spatial structure to gene structure, which the smoke test must catch.
     DISCRIM_FLOOR = 1.5
     ok = metrics['discrimination_ratio'] >= DISCRIM_FLOOR
-    if ok:
+
+    # --- Chunked OT: same chain, OT run inside 4 spatial blocks -------------
+    # interpolate_barycenter(block_size=...) runs the three OT functions above
+    # inside paired spatial blocks; this checks that path end to end.
+    from GenOT.OTutils import interpolate_barycenter
+    t0 = time.time()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        Xb_s_c, Xb_e_c = interpolate_barycenter(
+            adata1, adata2, num_barycenters=n_bary, max_iter=5,
+            block_size=100, n_jobs=2)
+    with torch.no_grad():
+        recon_c = trained_dec(torch.tensor(Xb_e_c, dtype=torch.float32,
+                                           device=device)).cpu().numpy()
+    if Xb_s_c.shape != Xb_s.shape or recon_c.shape != reconstructed.shape \
+            or not np.isfinite(recon_c).all():
+        return False, {'reason': 'chunked OT returned wrong shapes or non-finite values'}
+    _, _, discrim_c = marker_discrimination(Xb_s_c, recon_c, n_per_side, marker_blocks)
+    metrics['chunked_discrimination_ratio'] = discrim_c
+    print(f'[B.chunked] {time.time()-t0:.2f}s discrimination_ratio: {discrim_c:.4f}')
+    ok_c = discrim_c >= DISCRIM_FLOOR
+
+    if ok and ok_c:
         print('[B] PASS')
-    else:
+    elif not ok:
         print(f'[B] FAIL: discrim {discrim:.3f} < floor {DISCRIM_FLOOR}')
-    return ok, metrics
+    else:
+        print(f'[B] FAIL: chunked discrim {discrim_c:.3f} < floor {DISCRIM_FLOOR}')
+    return ok and ok_c, metrics
 
 
 # =============================================================================
