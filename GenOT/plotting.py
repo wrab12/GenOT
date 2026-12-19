@@ -313,82 +313,83 @@ def plot_gene_embedding_metrics_distributions(results_df: pd.DataFrame):
     print(f"Average RMSE: {avg_rmse:.4f}")
     print(f"Average JS Divergence: {avg_js:.4f}")
 
-    plt.figure(figsize=(16, 12))  # Adjusted figure size for a 2x2 grid with good readability
-    sns.set_style("whitegrid")
-    sns.set(font_scale=1.2)  # Consistent font scale
+    with plt.rc_context():  # the style applies to this figure only
+        plt.figure(figsize=(16, 12))  # Adjusted figure size for a 2x2 grid with good readability
+        sns.set_style("whitegrid")
+        sns.set(font_scale=1.2)  # Consistent font scale
 
-    # --- Plot 1: PCC Distribution ---
-    plt.subplot(2, 2, 1)
-    sns.histplot(
-        results_df['PCC'],
-        kde=True,  # Kernel Density Estimate for smooth curve
-        bins=40,
-        color='#4C72B0',  # A pleasant blue color
-        edgecolor='none',
-        alpha=0.8
-    )
-    plt.axvline(avg_pcc, color='#C44E52', linestyle='--', linewidth=2)  # Red dashed line for mean
-    # Annotate mean value on the plot
-    plt.text(avg_pcc + 0.01, plt.ylim()[1] * 0.9,
-             f'Mean: {avg_pcc:.4f}', color='#C44E52', fontsize=10)
-    plt.title('Distribution of Pearson Correlation', fontsize=14)
-    plt.xlabel('PCC')
-    plt.ylabel('Gene Count')
+        # --- Plot 1: PCC Distribution ---
+        plt.subplot(2, 2, 1)
+        sns.histplot(
+            results_df['PCC'],
+            kde=True,  # Kernel Density Estimate for smooth curve
+            bins=40,
+            color='#4C72B0',  # A pleasant blue color
+            edgecolor='none',
+            alpha=0.8
+        )
+        plt.axvline(avg_pcc, color='#C44E52', linestyle='--', linewidth=2)  # Red dashed line for mean
+        # Annotate mean value on the plot
+        plt.text(avg_pcc + 0.01, plt.ylim()[1] * 0.9,
+                 f'Mean: {avg_pcc:.4f}', color='#C44E52', fontsize=10)
+        plt.title('Distribution of Pearson Correlation', fontsize=14)
+        plt.xlabel('PCC')
+        plt.ylabel('Gene Count')
 
-    # --- Plot 2: Cosine Similarity Distribution ---
-    plt.subplot(2, 2, 2)
-    sns.histplot(
-        results_df['Cosine Similarity'],
-        kde=True,
-        bins=40,
-        color='#55A868',  # A pleasant green color
-        edgecolor='none',
-        alpha=0.8
-    )
-    plt.axvline(avg_cosine, color='#C44E52', linestyle='--', linewidth=2)
-    plt.text(avg_cosine + 0.01, plt.ylim()[1] * 0.9,
-             f'Mean: {avg_cosine:.4f}', color='#C44E52', fontsize=10)
-    plt.title('Distribution of Cosine Similarity', fontsize=14)
-    plt.xlabel('Cosine Similarity')
-    plt.ylabel('Gene Count')
+        # --- Plot 2: Cosine Similarity Distribution ---
+        plt.subplot(2, 2, 2)
+        sns.histplot(
+            results_df['Cosine Similarity'],
+            kde=True,
+            bins=40,
+            color='#55A868',  # A pleasant green color
+            edgecolor='none',
+            alpha=0.8
+        )
+        plt.axvline(avg_cosine, color='#C44E52', linestyle='--', linewidth=2)
+        plt.text(avg_cosine + 0.01, plt.ylim()[1] * 0.9,
+                 f'Mean: {avg_cosine:.4f}', color='#C44E52', fontsize=10)
+        plt.title('Distribution of Cosine Similarity', fontsize=14)
+        plt.xlabel('Cosine Similarity')
+        plt.ylabel('Gene Count')
 
-    # --- Plot 3: RMSE Distribution ---
-    plt.subplot(2, 2, 3)
-    sns.histplot(
-        results_df['RMSE'],
-        kde=True,
-        bins=40,
-        color='#DD8452',  # A pleasant orange color
-        edgecolor='none',
-        alpha=0.8
-    )
-    plt.axvline(avg_rmse, color='#C44E52', linestyle='--', linewidth=2)
-    plt.text(avg_rmse + 0.01, plt.ylim()[1] * 0.9,
-             f'Mean: {avg_rmse:.4f}', color='#C44E52', fontsize=10)
-    plt.title('Distribution of RMSE', fontsize=14)
-    plt.xlabel('RMSE')
-    plt.ylabel('Gene Count')
+        # --- Plot 3: RMSE Distribution ---
+        plt.subplot(2, 2, 3)
+        sns.histplot(
+            results_df['RMSE'],
+            kde=True,
+            bins=40,
+            color='#DD8452',  # A pleasant orange color
+            edgecolor='none',
+            alpha=0.8
+        )
+        plt.axvline(avg_rmse, color='#C44E52', linestyle='--', linewidth=2)
+        plt.text(avg_rmse + 0.01, plt.ylim()[1] * 0.9,
+                 f'Mean: {avg_rmse:.4f}', color='#C44E52', fontsize=10)
+        plt.title('Distribution of RMSE', fontsize=14)
+        plt.xlabel('RMSE')
+        plt.ylabel('Gene Count')
 
-    # --- Plot 4: JS Divergence Distribution ---
-    plt.subplot(2, 2, 4)
-    sns.histplot(
-        results_df['JS Divergence'],
-        kde=True,
-        bins=40,
-        color='#8172B3',  # A pleasant purple color
-        edgecolor='none',
-        alpha=0.8
-    )
-    plt.axvline(avg_js, color='#C44E52', linestyle='--', linewidth=2)
-    plt.text(avg_js + 0.01, plt.ylim()[1] * 0.9,
-             f'Mean: {avg_js:.4f}', color='#C44E52', fontsize=10)
-    plt.title('Distribution of JS Divergence', fontsize=14)
-    plt.xlabel('JS Divergence')
-    plt.ylabel('Gene Count')
+        # --- Plot 4: JS Divergence Distribution ---
+        plt.subplot(2, 2, 4)
+        sns.histplot(
+            results_df['JS Divergence'],
+            kde=True,
+            bins=40,
+            color='#8172B3',  # A pleasant purple color
+            edgecolor='none',
+            alpha=0.8
+        )
+        plt.axvline(avg_js, color='#C44E52', linestyle='--', linewidth=2)
+        plt.text(avg_js + 0.01, plt.ylim()[1] * 0.9,
+                 f'Mean: {avg_js:.4f}', color='#C44E52', fontsize=10)
+        plt.title('Distribution of JS Divergence', fontsize=14)
+        plt.xlabel('JS Divergence')
+        plt.ylabel('Gene Count')
 
-    plt.tight_layout(rect=[0, 0, 1, 0.96])
-    plt.suptitle('Gene Embedding Similarity Metric Distributions', fontsize=20, y=0.98)
-    plt.show()
+        plt.tight_layout(rect=[0, 0, 1, 0.96])
+        plt.suptitle('Gene Embedding Similarity Metric Distributions', fontsize=20, y=0.98)
+        plt.show()
 
     print("\n--- Visualization complete ---")
 
@@ -599,51 +600,52 @@ def compare_spatial_expression_all_genes(
         print(f"SSIM scores saved to: {output_csv}")
 
     # Create comprehensive visualization
-    plt.figure(figsize=figsize)
+    with plt.rc_context():  # the style applies to this figure only
+        plt.figure(figsize=figsize)
 
-    # Apply styling
-    sns.set_style("whitegrid")
-    sns.set_palette("pastel")
+        # Apply styling
+        sns.set_style("whitegrid")
+        sns.set_palette("pastel")
 
-    # Create distribution plot
-    ax = sns.histplot(
-        ssim_df['ssim'],
-        bins=30,
-        kde=True,
-        stat="density",
-        alpha=0.7,
-        color="#66a0e9"
-    )
+        # Create distribution plot
+        ax = sns.histplot(
+            ssim_df['ssim'],
+            bins=30,
+            kde=True,
+            stat="density",
+            alpha=0.7,
+            color="#66a0e9"
+        )
 
-    # Add mean line
-    plt.axvline(mean_ssim, color='#d62728', linestyle='-', linewidth=2.5,
-                label=f'Mean = {mean_ssim:.4f}')
+        # Add mean line
+        plt.axvline(mean_ssim, color='#d62728', linestyle='-', linewidth=2.5,
+                    label=f'Mean = {mean_ssim:.4f}')
 
-    # Add median line
-    plt.axvline(median_ssim, color='#2ca02c', linestyle='--', linewidth=2.5,
-                label=f'Median = {median_ssim:.4f}')
+        # Add median line
+        plt.axvline(median_ssim, color='#2ca02c', linestyle='--', linewidth=2.5,
+                    label=f'Median = {median_ssim:.4f}')
 
-    # Highlight standard deviation region
-    plt.axvspan(mean_ssim - std_ssim, mean_ssim + std_ssim,
-                color='#d62728', alpha=0.1, label=f'Std. Dev. = {std_ssim:.4f}')
+        # Highlight standard deviation region
+        plt.axvspan(mean_ssim - std_ssim, mean_ssim + std_ssim,
+                    color='#d62728', alpha=0.1, label=f'Std. Dev. = {std_ssim:.4f}')
 
-    # Set titles and labels
-    plt.title(f'Spatial Expression Similarity Distribution ({adata1_name} vs {adata2_name})',
-              fontsize=16, pad=20)
-    plt.xlabel('Structural Similarity Index (SSIM)', fontsize=13)
-    plt.ylabel('Density', fontsize=13)
+        # Set titles and labels
+        plt.title(f'Spatial Expression Similarity Distribution ({adata1_name} vs {adata2_name})',
+                  fontsize=16, pad=20)
+        plt.xlabel('Structural Similarity Index (SSIM)', fontsize=13)
+        plt.ylabel('Density', fontsize=13)
 
-    # Add legend
-    plt.legend(fontsize=12, frameon=True, loc='best')
+        # Add legend
+        plt.legend(fontsize=12, frameon=True, loc='best')
 
-    # Adjust layout
-    plt.tight_layout()
+        # Adjust layout
+        plt.tight_layout()
 
-    # Save visualization
-    if plot_file:
-        plt.savefig(plot_file, dpi=300, bbox_inches='tight')
-        print(f"Visualization saved to: {plot_file}")
+        # Save visualization
+        if plot_file:
+            plt.savefig(plot_file, dpi=300, bbox_inches='tight')
+            print(f"Visualization saved to: {plot_file}")
 
-    plt.show()
+        plt.show()
 
     return mean_ssim, ssim_df

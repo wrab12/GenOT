@@ -237,7 +237,7 @@ def update_embedding_barycenter(Xb_s, Xb_e, s_transport_plans, e_transport_plans
     return updated_embed_bary
 
 
-def _partition_blocks(xy1, xy2, block_size, random_state=0, min_frac=0.1):
+def partition_blocks(xy1, xy2, block_size, random_state=0, min_frac=0.1):
     """
     Cut two aligned slices into paired spatial blocks.
 
@@ -362,7 +362,7 @@ def interpolate_barycenter(adata1, adata2, num_barycenters, weight1=0.5, alpha=0
     xy2 = np.asarray(adata2.obsm['spatial'], dtype=np.float64)
     emb1 = np.asarray(adata1.obsm['emb'], dtype=np.float64)
     emb2 = np.asarray(adata2.obsm['emb'], dtype=np.float64)
-    blocks = _partition_blocks(xy1, xy2, block_size, random_state=random_state)
+    blocks = partition_blocks(xy1, xy2, block_size, random_state=random_state)
     nbk = _allocate_points(blocks, weight1, num_barycenters)
     order = sorted((k for k in range(len(blocks)) if nbk[k] > 0), key=lambda q: -nbk[q])  # largest blocks first
     # stage 1: the spatial and the embedding barycenter of every block, all in parallel

@@ -16,7 +16,7 @@ from somde import SomNode
 from scipy.optimize import linear_sum_assignment
 import plotly.graph_objects as go
 from sklearn.neighbors import NearestNeighbors
-from scipy.spatial import Delaunay
+from scipy.spatial import Delaunay, cKDTree
 from sklearn.preprocessing import MaxAbsScaler
 from sklearn.preprocessing import MinMaxScaler
 
@@ -398,9 +398,7 @@ def find_nearest_neighbors(source_points, target_points):
     For each point in source_points, find its nearest neighbor in target_points.
     Returns the indices of nearest neighbors in target_points.
     """
-    distances_squared = np.sum((source_points[:, np.newaxis, :] - target_points)**2, axis=2)
-    nearest_neighbor_indices = np.argmin(distances_squared, axis=1)
-    return nearest_neighbor_indices
+    return cKDTree(target_points).query(source_points)[1]
 
 
 def icp_align(source_points, target_points, max_iterations=100, tolerance=1e-6):
