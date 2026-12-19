@@ -518,7 +518,7 @@ def run_interpolation(
 def run_input_checks(device) -> tuple[bool, dict]:
     """Data types, input checks and rendering. Returns (passed, {check: error or None})."""
     from GenOT import genot
-    from GenOT.utils import clustering
+    from GenOT.utils import align_spatial_coords, clustering
     from GenOT.plotting import compare_spatial_expression_all_genes
 
     print('\n=== Task C: input handling ===')
@@ -565,6 +565,12 @@ def run_input_checks(device) -> tuple[bool, dict]:
         a.obsm['emb'] = np.random.rand(a.n_obs, 16)
         expect_error(lambda: clustering(a, 4, method='mclsut'))
 
+    def alignment_options():
+        a, b = small(1).obsm['spatial'], small(2).obsm['spatial']
+        kdtree, brute = (align_spatial_coords(a, b, nn_method=m) for m in ('kdtree', 'brute'))
+        assert np.allclose(kdtree, brute), 'the two nearest-neighbor searches give different alignments'
+        expect_error(lambda: align_spatial_coords(a, b, nn_method='kdtre'))
+
     def ssim_rendering():
         a, b = small(1)[:, :2].copy(), small(1)[:, :2].copy()
         ssim, _ = compare_spatial_expression_all_genes(a, 'a', b, 'b', output_csv=None, plot_file=None)
@@ -572,7 +578,7 @@ def run_input_checks(device) -> tuple[bool, dict]:
 
     results = {}
     for check in (sparse_datatypes, rerun, decoder_single_cell_batch, mismatched_genes, unknown_method,
-                  ssim_rendering):
+                  alignment_options, ssim_rendering):
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')

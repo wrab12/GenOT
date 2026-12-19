@@ -393,15 +393,22 @@ def adjust_area(spatial1, spatial2, area_ratio_threshold=0.8, alpha=float('inf')
 
     return spatial2_adjusted, scale_factor
 
-def find_nearest_neighbors(source_points, target_points):
+def find_nearest_neighbors(source_points, target_points, nn_method='kdtree'):
     """
     For each point in source_points, find its nearest neighbor in target_points.
     Returns the indices of nearest neighbors in target_points.
+
+    nn_method: 'kdtree' searches with a KD-tree, 'brute' computes the full distance matrix. Both searches are exact.
     """
-    return cKDTree(target_points).query(source_points)[1]
+    if nn_method == 'kdtree':
+        return cKDTree(target_points).query(source_points)[1]
+    if nn_method == 'brute':
+        distances_squared = np.sum((source_points[:, np.newaxis, :] - target_points)**2, axis=2)
+        return np.argmin(distances_squared, axis=1)
+    raise ValueError(f"nn_method must be 'kdtree' or 'brute', got {nn_method!r}")
 
 
-def icp_align(source_points, target_points, max_iterations=100, tolerance=1e-6):
+def icp_align(source_points, target_points, max_iterations=100, tolerance=1e-6, nn_method='kdtree'):
     """
     Performs ICP algorithm including both rotation and translation.
 
@@ -410,6 +417,7 @@ def icp_align(source_points, target_points, max_iterations=100, tolerance=1e-6):
     - target_points: ndarray, Target coordinates to align (e.g., spatial2), shape (n_samples2, 2)
     - max_iterations: int, Maximum number of ICP iterations
     - tolerance: float, Convergence threshold based on change in transformation error
+    - nn_method: str, Nearest-neighbor search of the correspondence step, 'kdtree' or 'brute'
 
     Returns:
     - target_points_aligned: ndarray, Transformed coordinates of target_points
@@ -425,7 +433,7 @@ def icp_align(source_points, target_points, max_iterations=100, tolerance=1e-6):
     for i in range(max_iterations):
         # Step 1: Find nearest neighbors
         # For each point in current_target_points, find its closest point in source_points
-        nearest_neighbor_indices = find_nearest_neighbors(current_target_points, source_points)
+        nearest_neighbor_indices = find_nearest_neighbors(current_target_points, source_points, nn_method)
         matched_source_points = source_points[nearest_neighbor_indices]
 
         # Step 2: Calculate centroids
@@ -496,7 +504,7 @@ def align_by_centroid(spatial1, spatial2):
     spatial2_aligned = spatial2 + translation_vector
     return spatial2_aligned, translation_vector
 
-def align_spatial_coords(spatial1, spatial2, area_ratio_threshold=0.9, alpha=float('inf')):
+def align_spatial_coords(spatial1, spatial2, area_ratio_threshold=0.9, alpha=float('inf'), nn_method='kdtree'):
     """
     Full alignment pipeline: area scaling, initial centroid translation,
     followed by full ICP optimization (rotation and translation).
@@ -511,6 +519,8 @@ def align_spatial_coords(spatial1, spatial2, area_ratio_threshold=0.9, alpha=flo
         Area ratio threshold for initial scaling, default 0.9
     - alpha: float
         Alpha parameter for Alpha Shape area calculation. Use float('inf') for convex hull area.
+    - nn_method: str
+        Nearest-neighbor search of the ICP, 'kdtree' (default) or 'brute' (full distance matrix)
 
     Returns:
     - spatial2_aligned: ndarray
@@ -530,7 +540,7 @@ def align_spatial_coords(spatial1, spatial2, area_ratio_threshold=0.9, alpha=flo
     # Stage 3: Full ICP (Rotation and Translation)
     # spatial1 is the 'reference', spatial2_initial_translated is the 'moving' point set
     spatial2_aligned, final_rotation_matrix, final_translation_vector = icp_align(
-        spatial1, spatial2_initial_translated
+        spatial1, spatial2_initial_translated, nn_method=nn_method
     )
 
     return spatial2_aligned
