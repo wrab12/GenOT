@@ -1,46 +1,59 @@
 [build-system]
-  requires = ["setuptools>=64", "wheel"]
-  build-backend = "setuptools.build_meta"
-  
-  [project]
-  name = "GenOT"
-  version = "0.1.0"
-  description = "Generative optimal transport for spatial transcriptomics"
-  readme = "README.md"
-  license = { file = "LICENSE" }
-  requires-python = ">=3.9"
-  authors = [{ name = "Rui Wang" }]
-  keywords = ["spatial transcriptomics", "optimal transport", "graph contrastive learning"]
-  classifiers = [
-      "Programming Language :: Python :: 3.9",
-      "License :: OSI Approved :: MIT License",
-      "Operating System :: OS Independent",
-  ]
-  dependencies = [
-      "anndata>=0.10",
-      "matplotlib>=3.6",
-      "numpy>=1.23,<2",
-      "pandas>=2",
-      "paste2>=1.0",
-      "Pillow>=10",   
-      "plotly>=5",             
-      "POT>=0.9",
-      "rpy2>=3.5,<3.6",
-      "scanpy>=1.10",
-      "scikit-learn>=1.5",
-      "scikit-image>=0.24",    
-      "scipy>=1.9,<1.14",
-      "seaborn>=0.13",
-      "tqdm>=4.66",
-      "igraph>=0.11",
-      "leidenalg>=0.10", 
-  ]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
 
+[project]
+name = "GenOT"
+dynamic = ["version"]
+description = "Generative optimal transport for spatial transcriptomics"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "GenOT/somde/LICENSE"]
+requires-python = ">=3.9,<3.13"
+authors = [{ name = "Rui Wang" }]
+keywords = ["spatial transcriptomics", "optimal transport", "graph contrastive learning"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+    "anndata>=0.10",
+    "igraph>=0.11",
+    "leidenalg>=0.10",
+    "matplotlib>=3.6",
+    "numpy>=1.23,<2",
+    "pandas>=2",
+    "Pillow>=10",
+    "POT>=0.9",
+    "scanpy>=1.10",
+    "scikit-image>=0.24",
+    "scikit-learn>=1.5",
+    "scipy>=1.9,<1.14",
+    "seaborn>=0.13",
+    "torch>=2.4,<2.16",
+    "torch_geometric>=2.6",
+    "tqdm>=4.66",
+]
 
-  [project.urls]
-  Homepage = "https://github.com/wrab12/GenOT"
-  Documentation = "https://genot.readthedocs.io"
+[project.optional-dependencies]
+mclust = ["rpy2>=3.5,<3.6"]
+paste2 = ["paste2>=1.0"]
+plotly = ["plotly>=5"]
+somde = ["somoclu>=1.7", "patsy"]
+all = ["GenOT[mclust,paste2,plotly,somde]"]
 
-  [tool.setuptools.packages.find]
-  include = ["GenOT*", "somde*"]
-  exclude = ["Tutorial*", "Data*", "docs*", "tests*"]
+[project.urls]
+Homepage = "https://github.com/wrab12/GenOT"
+Documentation = "https://genot.readthedocs.io"
+Paper = "https://doi.org/10.1186/s13059-026-04166-z"
+
+[tool.setuptools.dynamic]
+version = { attr = "GenOT.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["GenOT*"]

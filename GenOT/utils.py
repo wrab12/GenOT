@@ -1,3 +1,5 @@
+import importlib
+
 import numpy as np
 import pandas as pd
 from sklearn import metrics
@@ -9,16 +11,21 @@ from sklearn.mixture import GaussianMixture
 import os
 import seaborn as sns
 import anndata as ad
-from paste2 import PASTE2, projection
 import matplotlib.pyplot as plt
 import torch
-from somde import SomNode
 from scipy.optimize import linear_sum_assignment
-import plotly.graph_objects as go
 from sklearn.neighbors import NearestNeighbors
 from scipy.spatial import Delaunay, cKDTree
 from sklearn.preprocessing import MaxAbsScaler
 from sklearn.preprocessing import MinMaxScaler
+
+
+def _optional(module, message):
+    """Import an optional dependency. `message` tells how to install it."""
+    try:
+        return importlib.import_module(module)
+    except (ImportError, OSError, ValueError) as e:
+        raise ImportError(message) from e
 
 
 def mclust_R(adata, num_cluster, modelNames='EEE', used_obsm='emb_pca', random_seed=2020):
@@ -28,7 +35,10 @@ def mclust_R(adata, num_cluster, modelNames='EEE', used_obsm='emb_pca', random_s
     """
 
     np.random.seed(random_seed)
-    import rpy2.robjects as robjects
+    robjects = _optional('rpy2.robjects', "method='mclust' uses the R package mclust through rpy2. Install them with:\n"
+                                          "    conda install -c conda-forge r-base r-mclust\n"
+                                          "    pip install 'rpy2>=3.5,<3.6'\n"
+                                          "The other methods, such as 'gaussian_mixture', run without R.")
     robjects.r.library("mclust")
 
     import rpy2.robjects.numpy2ri
@@ -247,6 +257,9 @@ def PASTE2_align_spatial_data(
     Example:
         coord1, coord2 = PASTE2_align_spatial_data(slice1, slice2, overlap_ratio=0.6, visualize=True)
     """
+    _optional('paste2', "PASTE2_align_spatial_data uses paste2. Install it with: pip install paste2")
+    from paste2 import PASTE2, projection
+
     # Calculate pairwise alignment matrix
     alignment_matrix = PASTE2.partial_pairwise_align(adata1, adata2, s=overlap_ratio)
 
@@ -709,6 +722,9 @@ def find_hvg_somde(
     list
         List of highly variable gene names
     """
+
+    _optional('somoclu', "find_hvg_somde uses somoclu. Install it with: conda install -c conda-forge somoclu")
+    from .somde import SomNode
 
     # Ensure unique var_names
     adata.var_names_make_unique(join="++")

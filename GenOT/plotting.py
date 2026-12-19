@@ -1,6 +1,5 @@
 import numpy as np
 import matplotlib.pyplot as plt
-import plotly.graph_objects as go
 from sklearn.neighbors import NearestNeighbors
 import scanpy as sc
 import pandas as pd
@@ -11,6 +10,8 @@ from skimage.metrics import structural_similarity as ssim
 from skimage.metrics import mean_squared_error
 from skimage.transform import resize
 from tqdm import tqdm
+
+from .utils import _optional
 
 
 def visualize_alignment(spatial1, spatial2_aligned):
@@ -54,6 +55,8 @@ def plot_gene_flow(adatas, gene_name, expr_threshold=0.5):
     Returns:
         plotly.graph_objects.Figure: Interactive 3D visualization figure
     """
+
+    go = _optional('plotly.graph_objects', "plot_gene_flow uses plotly. Install it with: pip install plotly")
 
     # Initialize visualization components
     fig = go.Figure()

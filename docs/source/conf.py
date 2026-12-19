@@ -6,8 +6,8 @@ project = 'GenOT'
 copyright = '2025, Rui Wang'
 author = 'Rui Wang'
 
-release = '1.0'
-version = '1.0'
+release = '1.1.0'
+version = '1.1'
 
 # -- General configuration
 source_suffix = ['.rst', '.md']

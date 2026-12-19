@@ -2,7 +2,6 @@ import torch
 import torch.nn as nn
 from typing import List, Optional, Union, Any
 from torch_geometric.nn.conv import MessagePassing
-from torch_scatter import scatter_add
 from torch_geometric.utils import add_remaining_self_loops
 import torch.nn.functional as F
 from torch_geometric.nn import GATConv, GraphNorm, GCNConv
@@ -125,11 +124,11 @@ class AvgReadout(nn.Module):
         """
         # Perform masked summation: vsum[i, k] = sum_j(mask[i, j] * emb[j, k])
         # This effectively sums embeddings of nodes selected by the mask for each "graph" or context.
-        vsum = torch.mm(mask, emb)
+        vsum = torch.sparse.mm(mask, emb) if mask.is_sparse else torch.mm(mask, emb)
 
         # Calculate the sum of rows in the mask to get normalization factors
         # row_sum[i] = sum_j(mask[i, j])
-        row_sum = torch.sum(mask, 1)
+        row_sum = torch.sparse.sum(mask, 1).to_dense() if mask.is_sparse else torch.sum(mask, 1)
         # Expand row_sum to match the dimensions of vsum for element-wise division
         row_sum = row_sum.expand((vsum.shape[1], row_sum.shape[0])).T
 
@@ -187,7 +186,7 @@ def sym_norm(edge_index: torch.Tensor,
     # Extract row (source) and column (target) indices from edge_index
     row, col = edge_index
     # Calculate degree for each node: sum of edge_weights connected to each node
-    deg = scatter_add(edge_weight, row, dim=0, dim_size=num_nodes)
+    deg = edge_weight.new_zeros(num_nodes).scatter_add_(0, row, edge_weight)
     # Calculate D^(-0.5)
     deg_inv_sqrt = deg.pow(-0.5)
     # Handle cases where degree is zero (resulting in infinity), set them to 0
@@ -297,7 +296,6 @@ def dense_to_sparse(adj_matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
         - edge_weight: Corresponding edge weights. Shape: (num_edges,)
     """
     if adj_matrix.is_sparse:
-        # datatype='Stereo' / 'Slide' passes a sparse COO tensor
         adj_matrix = adj_matrix.coalesce()
         return adj_matrix.indices(), adj_matrix.values()
 
@@ -322,7 +320,7 @@ class MGCN(nn.Module):
         Also the dimension of the global context for the Discriminator.
     graph_neigh : torch.Tensor
         The neighborhood graph / mask used by the AvgReadout layer to compute global context.
-        This is typically a dense adjacency matrix.
+        A sparse COO or dense adjacency matrix.
     dropout : float, default 0.3
         Dropout rate applied to input features.
     act : callable, default F.leaky_relu
@@ -364,7 +362,7 @@ class MGCN(nn.Module):
             Augmented (e.g., permuted) node features for negative samples.
             Shape: (num_nodes, in_features)
         adj : torch.Tensor
-            Dense adjacency matrix. Shape: (num_nodes, num_nodes)
+            Sparse COO or dense adjacency matrix. Shape: (num_nodes, num_nodes)
 
         Returns
         -------
@@ -378,7 +376,7 @@ class MGCN(nn.Module):
             - ret_a: Discriminator logits for negative pairs (global context vs augmented features).
                      Shape: (num_nodes, 2)
         """
-        # Convert dense adjacency matrix to sparse format for PyTorch Geometric layers
+        # Edge list and weights for the PyTorch Geometric layers
         edge_index, edge_weight = dense_to_sparse(adj)
 
         # --- Main Input Processing Path (for original features) ---
@@ -464,7 +462,7 @@ class MGCN2(nn.Module):
             Augmented (e.g., permuted) node features for negative samples.
             Shape: (num_nodes, in_features)
         adj : torch.Tensor
-            Dense adjacency matrix. Shape: (num_nodes, num_nodes)
+            Sparse COO or dense adjacency matrix. Shape: (num_nodes, num_nodes)
         graph_neigh : torch.Tensor
             The neighborhood graph / mask used by the AvgReadout layer. This parameter
             allows different neighborhood structures for different datasets.
@@ -481,7 +479,7 @@ class MGCN2(nn.Module):
             - ret_a: Discriminator logits for negative pairs (global context vs augmented features).
                      Shape: (num_nodes, 2)
         """
-        # Convert dense adjacency matrix to sparse format for PyTorch Geometric layers
+        # Edge list and weights for the PyTorch Geometric layers
         edge_index, edge_weight = dense_to_sparse(adj)
 
         # --- Main Path (Original Features) ---

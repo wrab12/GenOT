@@ -15,11 +15,12 @@ Tasks covered
 -------------
 A. Spatial domain identification (matches Tutorial 1: DLPFC)
      synthetic visium-like slice
-     -> GenOT.utils.find_hvg_somde     (exercises somde + somoclu binary library)
+     -> GenOT.utils.find_hvg_somde     (exercises GenOT.somde + somoclu binary library)
      -> GenOT.genot.Encoder            (preprocess / KNN graph / contrastive
                                         labels / GCN / PCA)
      -> GenOT.utils.clustering         (rpy2 + R + mclust)
      -> sklearn metrics: ARI / NMI / HOM / COM
+     With --core: all marker genes and gaussian_mixture, without somoclu and R
 
 B. Spatiotemporal interpolation (matches Tutorial 6: DLPFC interpolation)
      3 synthetic visium-like slices sharing the same gene panel
@@ -34,13 +35,15 @@ B. Spatiotemporal interpolation (matches Tutorial 6: DLPFC interpolation)
      -> Decoder forward at the interpolated positions
      -> GenOT.OTutils.interpolate_barycenter(block_size=100)
                                                     (chunked OT, 4 blocks)
-     -> custom metric: marker discrimination ratio, for both OT paths
+     -> GenOT.genot.interpolate                     (the same chain in one call)
+     -> custom metric: marker discrimination ratio, for every path
         = mean predicted marker expression at points in the correct quadrant
         / mean predicted marker expression at points in the wrong quadrants
         High values mean the interpolation chain put the right markers in
         the right places.
 
 C. Input handling (a few training epochs only)
+     -> neighbor graph of grids and random points against a full distance matrix
      -> datatype='Stereo' and 'Slide' in Encoder and DualEncoder
      -> Encoder on one AnnData with different pca_n and on a subset of it
      -> Decoder with 129 cells and a batch size of 32
@@ -65,15 +68,15 @@ Pass thresholds
 ---------------
 - Task A: ARI >= 0.30 (typically lands at 1.0 with this synthetic signal)
 - Task B: discrimination_ratio >= 1.5 (typically 2.5 ~ 3.5), for the dense
-  and for the chunked OT
+  OT, the chunked OT and the one-call interpolation
 The thresholds leave room for random initialization and catch a broken link
 anywhere in the chain.
 
 Environment prerequisites
 -------------------------
-- A working GenOT runtime: somde + somoclu (from conda-forge, NOT pip; the
-  pip wheel may ship without the compiled .so on Linux) + R + r-mclust +
-  rpy2 + the usual scientific Python stack.
+- GenOT and its Python dependencies (pip install .). This is all --core needs.
+- The full test also uses somoclu, R, r-mclust and rpy2:
+  conda install -c conda-forge r-base r-mclust somoclu, then pip install ".[all]"
 - Run from the repo root (the directory containing the GenOT/ package).
   The script prepends the repo root to sys.path so `from GenOT import ...`
   works even without `pip install -e .`.
@@ -83,7 +86,8 @@ Environment prerequisites
 Usage
 -----
     cd <repo root>
-    python smoke_test.py
+    python smoke_test.py            # everything
+    python smoke_test.py --core     # without R and somoclu
 
 Exit code: 0 if all tasks pass, 1 otherwise.
 """
@@ -110,6 +114,7 @@ if 'R_HOME' not in os.environ:
         os.environ['PATH'] = os.path.join(_conda, 'bin') + os.pathsep + os.environ['PATH']
 
 import numpy as np
+import ot
 import scipy.sparse as sp
 import anndata as ad
 import torch
@@ -192,7 +197,7 @@ def make_synthetic_spatial(
 # Task A: spatial domain identification
 # =============================================================================
 
-def run_identification(device: torch.device) -> tuple[bool, dict]:
+def run_identification(device: torch.device, core: bool = False) -> tuple[bool, dict]:
     """Run the SOMDE -> Encoder -> mclust pipeline and score it against
     the synthetic ground truth.
 
@@ -203,6 +208,8 @@ def run_identification(device: torch.device) -> tuple[bool, dict]:
       - GenOT main package must be importable (handled via sys.path above)
       - PyTorch (optionally CUDA; falls back to CPU)
       - rpy2 must reach R, and R must have library(mclust) available
+
+    core=True uses all marker genes and gaussian_mixture instead of SOMDE and mclust.
     """
     print('\n=== Task A: spatial domain identification ===')
     t_a = time.time()
@@ -220,13 +227,16 @@ def run_identification(device: torch.device) -> tuple[bool, dict]:
     # i.e. a 13x13 SOM. On N=900 that is enough statistical power for the q<0.05
     # filter to return non-empty results. A too-large n_node (= too few SOM nodes)
     # yields zero significant genes and the smoke test fails immediately.
-    t0 = time.time()
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore')  # quiet POT / scanpy / matplotlib deprecations
-        hvg = find_hvg_somde(adata, save_output=False, n_node=5, n_retrain=30)
-    print(f'[A.find_hvg_somde] {time.time()-t0:.2f}s -> {len(hvg)} HVGs')
-    if len(hvg) == 0:
-        return False, {'reason': 'SOMDE returned 0 HVGs'}
+    if core:
+        hvg = list(adata.var_names[:200])
+    else:
+        t0 = time.time()
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')  # quiet POT / scanpy / matplotlib deprecations
+            hvg = find_hvg_somde(adata, save_output=False, n_node=5, n_retrain=30)
+        print(f'[A.find_hvg_somde] {time.time()-t0:.2f}s -> {len(hvg)} HVGs')
+        if len(hvg) == 0:
+            return False, {'reason': 'SOMDE returned 0 HVGs'}
 
     # Keep top-K HVGs so the Encoder stays small
     k = min(300, len(hvg))
@@ -244,11 +254,12 @@ def run_identification(device: torch.device) -> tuple[bool, dict]:
     if 'emb' not in adata.obsm:
         return False, {'reason': 'Encoder did not produce obsm["emb"]'}
 
-    # --- Clustering via mclust (rpy2 -> R) ----------------------------------
+    # --- Clustering via mclust (rpy2 -> R); gaussian_mixture with core=True -
     t0 = time.time()
     n_clusters = len(adata.obs['Ground Truth'].cat.categories)  # = 4
-    clustering(adata, n_clusters=n_clusters, method='mclust', refinement=True)
-    print(f'[A.mclust] {time.time()-t0:.2f}s pred_clusters={adata.obs["domain"].nunique()}')
+    method = 'gaussian_mixture' if core else 'mclust'
+    clustering(adata, n_clusters=n_clusters, method=method, refinement=True)
+    print(f'[A.{method}] {time.time()-t0:.2f}s pred_clusters={adata.obs["domain"].nunique()}')
 
     # --- Metrics ------------------------------------------------------------
     true = adata.obs['Ground Truth']
@@ -494,13 +505,28 @@ def run_interpolation(
     print(f'[B.chunked] {time.time()-t0:.2f}s discrimination_ratio: {discrim_c:.4f}')
     ok_c = discrim_c >= DISCRIM_FLOOR
 
-    if ok and ok_c:
+    # --- The same chain in one call, from the raw counts --------------------
+    t0 = time.time()
+    raw1, raw2 = [make_synthetic_spatial(n_per_side=n_per_side, n_genes=n_genes,
+                                         n_markers_per_domain=n_markers_per_domain, seed=s) for s in (1, 2)]
+    before = raw1.X.copy()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        new = genot.interpolate(raw1, raw2, block_size=100, decoder_epochs=decoder_epochs, batch_size=128,
+                                device=device, n_jobs=2)
+    if new.shape != (n_bary, raw1.n_vars) or not np.isfinite(new.X).all() or (raw1.X != before).nnz:
+        return False, {'reason': 'interpolate returned a wrong shape or non-finite values, or changed its input'}
+    _, _, discrim_i = marker_discrimination(new.obsm['spatial'], new.X, n_per_side, marker_blocks)
+    metrics['interpolate_discrimination_ratio'] = discrim_i
+    print(f'[B.interpolate] {time.time()-t0:.2f}s discrimination_ratio: {discrim_i:.4f}')
+    ok_i = discrim_i >= DISCRIM_FLOOR
+
+    for name, passed, value in (('dense', ok, discrim), ('chunked', ok_c, discrim_c), ('interpolate', ok_i, discrim_i)):
+        if not passed:
+            print(f'[B] FAIL: {name} discrim {value:.3f} < floor {DISCRIM_FLOOR}')
+    if ok and ok_c and ok_i:
         print('[B] PASS')
-    elif not ok:
-        print(f'[B] FAIL: discrim {discrim:.3f} < floor {DISCRIM_FLOOR}')
-    else:
-        print(f'[B] FAIL: chunked discrim {discrim_c:.3f} < floor {DISCRIM_FLOOR}')
-    return ok and ok_c, metrics
+    return ok and ok_c and ok_i, metrics
 
 
 # =============================================================================
@@ -524,6 +550,19 @@ def run_input_checks(device) -> tuple[bool, dict]:
         except ValueError:
             return
         raise AssertionError('no ValueError raised')
+
+    def neighbor_graph():
+        from GenOT.preprocess import construct_interaction
+        grid = np.argwhere(np.ones((20, 20)))
+        for xy in (grid, grid * 137.3, np.random.default_rng(0).uniform(0, 20, (400, 2))):
+            a = ad.AnnData(np.zeros((len(xy), 1), dtype=np.float32), obsm={'spatial': xy})
+            construct_interaction(a)
+            graph = a.obsm['graph_neigh'].toarray()
+            assert (graph.sum(axis=1) == 3).all() and graph.trace() == 0
+            distance = ot.dist(xy, xy, metric='euclidean')
+            found = np.sort(distance[graph > 0].reshape(-1, 3), axis=1)
+            assert np.allclose(found, np.sort(distance, axis=1)[:, 1:4])
+            assert (a.obsm['adj'].toarray() == np.maximum(graph, graph.T)).all()
 
     def sparse_datatypes():
         for datatype in ('Stereo', 'Slide'):
@@ -569,7 +608,7 @@ def run_input_checks(device) -> tuple[bool, dict]:
         assert ssim > 0.999, f'SSIM of identical slices is {ssim}'
 
     results = {}
-    for check in (sparse_datatypes, rerun, decoder_single_cell_batch, mismatched_genes, unknown_method,
+    for check in (neighbor_graph, sparse_datatypes, rerun, decoder_single_cell_batch, mismatched_genes, unknown_method,
                   alignment_options, ssim_rendering):
         try:
             with warnings.catch_warnings():
@@ -593,7 +632,7 @@ def main() -> int:
     device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
     print(f'device={device}  torch={torch.__version__}  cuda={torch.cuda.is_available()}')
 
-    a_ok, _ = run_identification(device)
+    a_ok, _ = run_identification(device, core='--core' in sys.argv[1:])
     b_ok, _ = run_interpolation(device)
     c_ok, _ = run_input_checks(device)
 

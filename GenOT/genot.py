@@ -1,17 +1,33 @@
 import torch
-from GenOT.preprocess import preprocess_adj, preprocess_adj_sparse, preprocess, construct_interaction, \
+from GenOT.preprocess import preprocess_adj, preprocess_adj_sparse, sparse_mx_to_torch_sparse_tensor, preprocess, construct_interaction, \
     construct_interaction_KNN, add_contrastive_label, get_feature,get_feature2,permutation, fix_seed, feature_reconstruct_loss
 import numpy as np
 from .model import MGCN,MGCN2
+from .OTutils import interpolate_barycenter
+from .utils import normalize_sparse
+import anndata as ad
 from tqdm import tqdm
 from torch import nn
 import torch.nn.functional as F
 import pandas as pd
 from sklearn.decomposition import PCA
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import BatchSampler, DataLoader, Dataset, RandomSampler
 import torch.optim as optim
-from scipy.sparse import issparse
+from scipy.sparse import eye, issparse
 from scipy.sparse import csc_matrix, csr_matrix
+
+
+class _BatchDataset(Dataset):
+    """Arrays of equal length that return all rows of a batch in one indexing step."""
+
+    def __init__(self, *arrays):
+        self.arrays = arrays
+
+    def __len__(self):
+        return len(self.arrays[0])
+
+    def __getitem__(self, index):
+        return tuple(array[index] for array in self.arrays)
 
 
 def _check_same_genes(adata1, adata2):
@@ -111,20 +127,16 @@ class Encoder():
         self.features_a = torch.FloatTensor(self.adata.obsm['feat_a'].copy()).to(self.device)
         self.label_CSL = torch.FloatTensor(self.adata.obsm['label_CSL']).to(self.device)
         self.adj = self.adata.obsm['adj']
-        self.graph_neigh = torch.FloatTensor(self.adata.obsm['graph_neigh'].copy() + np.eye(self.adj.shape[0])).to(
-            self.device)
+        self.graph_neigh = sparse_mx_to_torch_sparse_tensor(
+            self.adata.obsm['graph_neigh'] + eye(self.adj.shape[0])).to(self.device)
 
         self.dim_input = self.features.shape[1]
         self.dim_output = dim_output
 
         if self.datatype in ['Stereo', 'Slide']:
-            # using sparse
-            print('Building sparse matrix ...')
             self.adj = preprocess_adj_sparse(self.adj).to(self.device)
         else:
-            # standard version
-            self.adj = preprocess_adj(self.adj)
-            self.adj = torch.FloatTensor(self.adj).to(self.device)
+            self.adj = sparse_mx_to_torch_sparse_tensor(preprocess_adj(self.adj)).to(self.device)
 
 
 
@@ -291,11 +303,11 @@ class DualEncoder():
         if self.datatype in ['Stereo', 'Slide']:
             adj = preprocess_adj_sparse(adj).to(self.device)
         else:
-            adj = torch.FloatTensor(preprocess_adj(adj)).to(self.device)
+            adj = sparse_mx_to_torch_sparse_tensor(preprocess_adj(adj)).to(self.device)
         setattr(self, f'adj_{dataset_name}', adj)
 
         # Convert neighborhood graph with self-connections
-        graph_neigh = torch.FloatTensor(adata.obsm['graph_neigh'] + np.eye(adj.shape[0])).to(self.device)
+        graph_neigh = sparse_mx_to_torch_sparse_tensor(adata.obsm['graph_neigh'] + eye(adj.shape[0])).to(self.device)
         setattr(self, f'graph_neigh_{dataset_name}', graph_neigh)
 
     def _compute_loss(self, features, features_a, adj, graph_neigh, label_CSL):
@@ -494,18 +506,19 @@ class Decoder(nn.Module):
         _check_same_genes(adata1, adata2)
 
         # Extract embeddings and original features
-        embedding1 = torch.tensor(adata1.obsm["emb"], dtype=torch.float32)
-        embedding2 = torch.tensor(adata2.obsm["emb"], dtype=torch.float32)
-        raw_features1 = torch.tensor(adata1.X.toarray() if hasattr(adata1.X, "toarray") else adata1.X, dtype=torch.float32)
-        raw_features2 = torch.tensor(adata2.X.toarray() if hasattr(adata2.X, "toarray") else adata2.X, dtype=torch.float32)
+        embedding1 = np.asarray(adata1.obsm["emb"], dtype=np.float32)
+        embedding2 = np.asarray(adata2.obsm["emb"], dtype=np.float32)
+        raw_features1 = np.asarray(adata1.X.toarray() if hasattr(adata1.X, "toarray") else adata1.X, dtype=np.float32)
+        raw_features2 = np.asarray(adata2.X.toarray() if hasattr(adata2.X, "toarray") else adata2.X, dtype=np.float32)
 
         # Create datasets and dataloaders
-        dataset1 = TensorDataset(embedding1, raw_features1)
-        dataset2 = TensorDataset(embedding2, raw_features2)
+        dataset1 = _BatchDataset(embedding1, raw_features1)
+        dataset2 = _BatchDataset(embedding2, raw_features2)
         # BatchNorm uses at least two cells per batch
         loader1, loader2 = [
-            DataLoader(dataset, batch_size=batch_size, shuffle=True,
-                       drop_last=len(dataset) > batch_size and len(dataset) % batch_size == 1)
+            DataLoader(dataset, batch_size=None, sampler=BatchSampler(
+                RandomSampler(dataset), batch_size,
+                drop_last=len(dataset) > batch_size and len(dataset) % batch_size == 1))
             for dataset in (dataset1, dataset2)]
 
         # Move decoder to device
@@ -540,3 +553,73 @@ class Decoder(nn.Module):
 
         return decoder
 
+
+def interpolate(adata1, adata2, n_cells=None, t=0.5, block_size=500, normalize=True, pca_n=16, epochs=700,
+                decoder_epochs=500, batch_size=2048, device=None, n_jobs=-1, random_seed=41):
+    """
+    Generate the slice between two aligned slices.
+
+    Runs the whole interpolation: normalize_sparse, DualEncoder, Decoder and interpolate_barycenter, on all cells of
+    both slices. The inputs are not modified.
+
+    Parameters
+    ----------
+    adata1, adata2 : AnnData
+        Raw counts in `X`, the same genes in the same order, and xy coordinates in `obsm['spatial']`. Both slices share
+        one coordinate frame, e.g. after `GenOT.utils.align_spatial_coords` or `PASTE2_align_spatial_data`.
+    n_cells : int, optional
+        Number of cells to generate. The default is the mean of both slices.
+    t : float
+        Position of the new slice between adata1 (0) and adata2 (1). The default is 0.5.
+    block_size : int, optional
+        Cells per slice in every block of the optimal transport (see `interpolate_barycenter`).
+        None solves it on the whole slices.
+    normalize : bool
+        False for data that is already normalized.
+    pca_n, epochs : int
+        Principal components and training epochs of the DualEncoder.
+    decoder_epochs, batch_size : int
+        Training epochs and batch size of the Decoder.
+    device : torch.device or str, optional
+        The default is the GPU if there is one, otherwise the CPU.
+    n_jobs : int
+        Worker processes of the optimal transport (-1: all CPUs).
+    random_seed : int
+        Random seed. The default is 41.
+
+    Returns
+    -------
+    AnnData
+        The generated cells: normalized expression in `X`, coordinates in `obsm['spatial']` and embeddings in
+        `obsm['emb']`.
+    """
+    if not 0 < t < 1:
+        raise ValueError(f't must be between 0 and 1, got {t}')
+    _check_same_genes(adata1, adata2)
+    device = torch.device(device or ('cuda' if torch.cuda.is_available() else 'cpu'))
+
+    slices = []
+    for adata in (adata1, adata2):
+        a = ad.AnnData(adata.X.copy(), obs=adata.obs[[]].copy(), var=adata.var[[]].copy(),
+                       obsm={'spatial': np.asarray(adata.obsm['spatial'])[:, :2].copy()})
+        if normalize:
+            a = normalize_sparse(a)
+        a.uns['genot_preprocessed'] = True
+        slices.append(a)
+
+    a1, a2 = DualEncoder(*slices, device=device, pca_n=min(pca_n, adata1.n_vars), epochs=epochs,
+                         random_seed=random_seed).train_encoder()
+    decoder = Decoder(input_size=a1.obsm['emb'].shape[1], output_size=a1.n_vars)
+    decoder = decoder.train_decoder(a1, a2, decoder, epochs=decoder_epochs, batch_size=batch_size, device=device)
+
+    if n_cells is None:
+        n_cells = round((adata1.n_obs + adata2.n_obs) / 2)
+    xy, emb = interpolate_barycenter(a1, a2, num_barycenters=n_cells, weight1=1 - t, block_size=block_size,
+                                     n_jobs=n_jobs, random_state=random_seed)
+    decoder.eval()
+    with torch.no_grad():
+        X = decoder(torch.tensor(emb, dtype=torch.float32, device=device)).cpu().numpy()
+
+    out = ad.AnnData(np.clip(X, 0, None), var=adata1.var.copy(), obsm={'spatial': xy, 'emb': emb})
+    out.obs_names = [f'cell_{i}' for i in range(out.n_obs)]
+    return out

@@ -1,4 +1,6 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
+
 import ot
 import torch
 import random
@@ -10,6 +12,7 @@ from torch.backends import cudnn
 from sklearn.neighbors import NearestNeighbors
 from sklearn.decomposition import PCA
 from scipy.sparse import csc_matrix, csr_matrix
+from scipy.spatial import cKDTree
 
 def feature_reconstruct_loss(embd: torch.Tensor,
                              x: torch.Tensor,
@@ -87,14 +90,53 @@ def permutation(feature: np.ndarray) -> np.ndarray:
     return feature_permutated
 
 
+def _nearest_spots(position: np.ndarray, n_neighbors: int) -> np.ndarray:
+    """
+    The n_neighbors spots closest to every spot by Euclidean distance, shape (n_spot, n_neighbors).
+
+    A k-d tree finds the neighbors. Spots whose last neighbor is tied with the next spot, which is common on regular
+    grids, are ranked by sorting their distances to all spots, a few rows at a time.
+    """
+    n_spot = position.shape[0]
+    distance, index = cKDTree(position).query(position, k=n_neighbors + 2)
+    neighbors = index[:, 1:n_neighbors + 1]
+
+    eps = np.finfo(position.dtype if position.dtype.kind == 'f' else np.float64).eps
+    tolerance = 64 * eps * max((position.astype(np.float64) ** 2).sum(axis=1).max(), 1.0)
+    tied = (distance[:, 1] ** 2 <= tolerance) | (distance[:, -1] ** 2 - distance[:, -2] ** 2 <= tolerance)
+
+    order = 'F' if position.flags.f_contiguous and not position.flags.c_contiguous else 'C'
+
+    def rank(rows):
+        d = ot.dist(np.asarray(position[rows], order=order), position, metric='euclidean')
+        d[np.arange(len(rows)), rows] = 0
+        neighbors[rows] = d.argsort(axis=1)[:, 1:n_neighbors + 1]
+
+    rows = np.flatnonzero(tied)
+    chunk = max(1, 10 ** 7 // n_spot)
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        list(pool.map(rank, [rows[i:i + chunk] for i in range(0, len(rows), chunk)]))
+    return neighbors
+
+
+def _store_graph(adata: 'anndata.AnnData', neighbors: np.ndarray):
+    """Store the directed neighbor graph and its symmetric adjacency matrix as scipy sparse matrices."""
+    n_spot, n_neighbors = neighbors.shape
+    interaction = csr_matrix((np.ones(neighbors.size), neighbors.ravel(), np.arange(n_spot + 1) * n_neighbors),
+                             shape=(n_spot, n_spot))
+    interaction.sort_indices()
+    adata.obsm['graph_neigh'] = interaction
+
+    # Transform the adjacency matrix to be symmetrical, with binary values (0 or 1)
+    adata.obsm['adj'] = csr_matrix((interaction + interaction.T) > 0, dtype=np.float64)
+
+
 def construct_interaction(adata: 'anndata.AnnData', n_neighbors: int = 3):
     """
     Constructs a spot-to-spot interaction graph based on spatial proximity
     using Euclidean distance and a fixed number of nearest neighbors (KNN).
-    The adjacency matrix is stored in `adata.obsm['adj']` and `adata.obsm['graph_neigh']`.
-
-    This function uses `ot.dist` for distance calculation, which might be
-    computationally intensive for very large datasets.
+    The graph is stored as scipy sparse matrices in `adata.obsm['adj']` (symmetric)
+    and `adata.obsm['graph_neigh']` (directed, n_neighbors per spot).
 
     Parameters
     ----------
@@ -104,41 +146,14 @@ def construct_interaction(adata: 'anndata.AnnData', n_neighbors: int = 3):
         The number of nearest neighbors to consider for each spot when constructing
         the interaction graph.
     """
-    # Get spatial coordinates of the spots
-    position = adata.obsm['spatial']
-    n_spot = position.shape[0]
-
-    # Calculate the Euclidean distance matrix between all spots
-    distance_matrix = ot.dist(position, position, metric='euclidean')
-    adata.obsm['distance_matrix'] = distance_matrix
-
-    # Initialize an empty interaction matrix
-    interaction = np.zeros([n_spot, n_spot])
-    # For each spot, find its n_neighbors closest neighbors and set interaction to 1
-    for i in range(n_spot):
-        vec = distance_matrix[i, :]
-        # Get the indices that would sort the distance vector (closest first)
-        distance = vec.argsort()
-        # Iterate from the 1st neighbor (index 1 as index 0 is self) up to n_neighbors
-        for t in range(1, n_neighbors + 1):
-            y = distance[t]  # Get the index of the t-th nearest neighbor
-            interaction[i, y] = 1  # Set interaction to 1 for this neighbor
-
-    adata.obsm['graph_neigh'] = interaction
-
-    # Transform the adjacency matrix to be symmetrical
-    adj = interaction
-    adj = adj + adj.T  # Add its transpose to make it symmetrical
-    adj = np.where(adj > 1, 1, adj)  # Ensure values are binary (0 or 1)
-
-    adata.obsm['adj'] = adj
+    _store_graph(adata, _nearest_spots(np.asarray(adata.obsm['spatial']), n_neighbors))
 
 
 def construct_interaction_KNN(adata: 'anndata.AnnData', n_neighbors: int = 3):
     """
     Constructs a spot-to-spot interaction graph using scikit-learn's NearestNeighbors.
-    This method is generally more efficient than `construct_interaction` for large datasets.
-    The adjacency matrix is stored in `adata.obsm['adj']` and `adata.obsm['graph_neigh']`.
+    The graph is stored as scipy sparse matrices in `adata.obsm['adj']` (symmetric)
+    and `adata.obsm['graph_neigh']` (directed, n_neighbors per spot).
 
     Parameters
     ----------
@@ -148,35 +163,10 @@ def construct_interaction_KNN(adata: 'anndata.AnnData', n_neighbors: int = 3):
         The number of nearest neighbors to consider for each spot when constructing
         the interaction graph.
     """
-    # Get spatial coordinates of the spots
     position = adata.obsm['spatial']
-    n_spot = position.shape[0]
-
-    # Use NearestNeighbors to efficiently find the k-nearest neighbors
-    # n_neighbors + 1 because the first neighbor will be the point itself
-    nbrs = NearestNeighbors(n_neighbors=n_neighbors + 1).fit(position)
-    # Get distances and indices of the k-nearest neighbors
-    _, indices = nbrs.kneighbors(position)
-
-    # Prepare indices for constructing the sparse interaction matrix
-    # x contains the row indices (source nodes)
-    x = indices[:, 0].repeat(n_neighbors)
-    # y contains the column indices (target nodes, excluding self)
-    y = indices[:, 1:].flatten()
-
-    # Initialize an empty interaction matrix
-    interaction = np.zeros([n_spot, n_spot])
-    # Set interaction to 1 for k-nearest neighbors
-    interaction[x, y] = 1
-
-    adata.obsm['graph_neigh'] = interaction
-
-    # Transform the adjacency matrix to be symmetrical
-    adj = interaction
-    adj = adj + adj.T  # Add its transpose to make it symmetrical
-    adj = np.where(adj > 1, 1, adj)  # Ensure values are binary (0 or 1)
-
-    adata.obsm['adj'] = adj
+    # n_neighbors + 1 because the first neighbor is the spot itself
+    indices = NearestNeighbors(n_neighbors=n_neighbors + 1).fit(position).kneighbors(position, return_distance=False)
+    _store_graph(adata, indices[:, 1:])
     print('Graph constructed!')
 
 
@@ -340,8 +330,9 @@ def normalize_adj(adj: np.ndarray) -> np.ndarray:
     Returns
     -------
     adj : np.ndarray
-        The symmetrically normalized adjacency matrix.
+        The symmetrically normalized adjacency matrix, sparse for a sparse input.
     """
+    is_sparse = sp.issparse(adj)
     # Convert to sparse COO matrix for efficient computation
     adj = sp.coo_matrix(adj)
     # Calculate row sums (degrees)
@@ -354,7 +345,7 @@ def normalize_adj(adj: np.ndarray) -> np.ndarray:
     d_mat_inv_sqrt = sp.diags(d_inv_sqrt)
     # Perform the symmetric normalization: D^(-0.5) * A * D^(-0.5)
     adj = adj.dot(d_mat_inv_sqrt).transpose().dot(d_mat_inv_sqrt)
-    return adj.toarray()
+    return adj if is_sparse else adj.toarray()
 
 
 def preprocess_adj(adj: np.ndarray) -> np.ndarray:
@@ -371,10 +362,11 @@ def preprocess_adj(adj: np.ndarray) -> np.ndarray:
     Returns
     -------
     adj_normalized : np.ndarray
-        The preprocessed and normalized adjacency matrix, including self-loops.
+        The preprocessed and normalized adjacency matrix, including self-loops. Sparse for a sparse input.
     """
     # Add self-loops to the adjacency matrix (A_hat = A + I)
-    adj_normalized = normalize_adj(adj) + np.eye(adj.shape[0])
+    identity = sp.eye(adj.shape[0]) if sp.issparse(adj) else np.eye(adj.shape[0])
+    adj_normalized = normalize_adj(adj) + identity
     return adj_normalized
 
 
@@ -401,7 +393,7 @@ def sparse_mx_to_torch_sparse_tensor(sparse_mx: sp.spmatrix) -> torch.sparse.Flo
     # Get the shape of the sparse matrix
     shape = torch.Size(sparse_mx.shape)
     # Create a PyTorch sparse tensor
-    return torch.sparse_coo_tensor(indices, values, shape)
+    return torch.sparse_coo_tensor(indices, values, shape).coalesce()
 
 
 def preprocess_adj_sparse(adj: np.ndarray) -> torch.sparse.FloatTensor:
