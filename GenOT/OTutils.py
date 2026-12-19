@@ -6,9 +6,7 @@ import ot
 import anndata as ad
 import torch
 import warnings
-warnings.filterwarnings("ignore")
-# Keep POT's warning when an EMD solve stops at its iteration cap: the transport plan is then not optimal.
-# Raise numItermaxEmd, or use block_size in interpolate_barycenter.
+# Show POT's message about the EMD iteration cap, which numItermaxEmd sets
 warnings.filterwarnings("default", message="numItermax reached before optimality")
 from scipy.sparse import issparse, csr_matrix
 from scipy.spatial import distance_matrix, cKDTree
@@ -27,9 +25,8 @@ def compute_spatial_barycenter(adata1, adata2, weight1=0.5, alpha=0.5,
         num_barycenters: int, number of points in target barycenter
         max_iter: int, maximum iterations for optimization
         tol: float, convergence threshold
-        numItermaxEmd: int, iteration cap of every EMD solve inside FGW (POT default 100000). From a few
-            thousand cells per slice on, solves can stop at the default cap before the optimum and POT warns
-            "numItermax reached before optimality"; raise it, or use interpolate_barycenter with block_size.
+        numItermaxEmd: int, iteration cap of every EMD solve inside FGW (POT default 100000);
+            a larger value suits larger slices
 
     Returns:
         tuple: (spatial_bary, transport_plans) - Spatial coordinates of the computed
@@ -327,15 +324,14 @@ def interpolate_barycenter(adata1, adata2, num_barycenters, weight1=0.5, alpha=0
     Interpolated cells between two aligned slices: spatial barycenter, embedding barycenter and their matching,
     i.e. compute_spatial_barycenter -> compute_emb_barycenter -> update_embedding_barycenter in one call.
 
-    block_size=None runs the three functions on the whole slices, exactly as in Tutorial 6. Dense FGW needs
-    n x n matrices, and with about 10,000 cells or more per slice it takes over an hour per pair of slices.
+    block_size=None runs the three functions on the whole slices, exactly as in Tutorial 6.
 
-    block_size=m cuts both slices into spatial blocks of about m cells per slice (k-means on the pooled xy
+    block_size=m is designed for large slices. It cuts both slices into spatial blocks of about m cells per slice (k-means on the pooled xy
     coordinates, so the slices must share one coordinate frame, e.g. after PASTE2_align_spatial_data) and runs
     the same three functions inside every pair of blocks, in parallel. Block k gets
     weight1 * n1k + (1 - weight1) * n2k of the num_barycenters points (largest remainder, so the total is exact),
     which keeps the local cell density. m = 500 is a good default: with 10,000-20,000 cells per slice the OT
-    step takes under a minute on 32 cores, and every EMD inside a block is solved to optimality.
+    step takes under a minute on 32 cores.
 
     Parameters:
         adata1, adata2: AnnData with obsm['spatial'] and obsm['emb'] (after DualEncoder.train_encoder)

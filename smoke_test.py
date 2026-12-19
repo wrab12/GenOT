@@ -1,6 +1,6 @@
 """
-GenOT smoke test (identification + interpolation, synthetic data)
-=================================================================
+GenOT smoke test (identification + interpolation + input checks, synthetic data)
+=================================================================================
 
 This is a regression / integration smoke test, NOT a performance benchmark.
 The goal is to run both main GenOT task chains end-to-end on a small
@@ -41,6 +41,13 @@ B. Spatiotemporal interpolation (matches Tutorial 6: DLPFC interpolation)
         High values mean the interpolation chain put the right markers in
         the right places.
 
+C. Input handling (a few training epochs only)
+     -> datatype='Stereo' and 'Slide' in Encoder and DualEncoder
+     -> Encoder on one AnnData with different pca_n and on a subset of it
+     -> Decoder with 129 cells and a batch size of 32
+     -> input checks for gene order and clustering method
+     -> rendering for the SSIM comparison
+
 Synthetic data shape
 --------------------
 - One slice = an n_per_side x n_per_side grid; each cell is one spot,
@@ -78,15 +85,14 @@ Environment prerequisites
   The script prepends the repo root to sys.path so `from GenOT import ...`
   works even without `pip install -e .`.
 - If you are in a conda environment with r-base installed, the script
-  auto-sets R_HOME to $CONDA_PREFIX/lib/R, so you do not need the hard-
-  coded Windows R path from the tutorial notebooks.
+  auto-sets R_HOME to $CONDA_PREFIX/lib/R.
 
 Usage
 -----
     cd <repo root>
     python smoke_test.py
 
-Exit code: 0 if both tasks pass, 1 otherwise.
+Exit code: 0 if all tasks pass, 1 otherwise.
 """
 
 from __future__ import annotations
@@ -104,8 +110,6 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 # --- R_HOME so rpy2 can find the R inside the active conda env ---------------
-# This replaces the hard-coded 'C:/Program Files/R/R-4.4.1' from the tutorials,
-# which is invalid on Linux / macOS.
 if 'R_HOME' not in os.environ:
     _conda = os.environ.get('CONDA_PREFIX', '')
     if _conda and os.path.isdir(os.path.join(_conda, 'lib', 'R')):
@@ -508,22 +512,99 @@ def run_interpolation(
 
 
 # =============================================================================
+# Task C: input handling
+# =============================================================================
+
+def run_input_checks(device) -> tuple[bool, dict]:
+    """Data types, input checks and rendering. Returns (passed, {check: error or None})."""
+    from GenOT import genot
+    from GenOT.utils import clustering
+    from GenOT.plotting import compare_spatial_expression_all_genes
+
+    print('\n=== Task C: input handling ===')
+
+    def small(seed=0):
+        return make_synthetic_spatial(n_per_side=12, n_genes=60, n_markers_per_domain=5, seed=seed)
+
+    def expect_error(fn):
+        try:
+            fn()
+        except ValueError:
+            return
+        raise AssertionError('no ValueError raised')
+
+    def sparse_datatypes():
+        for datatype in ('Stereo', 'Slide'):
+            out = genot.Encoder(small(), device=device, epochs=3, pca_n=16, datatype=datatype).train_encoder()
+            assert np.isfinite(out.obsm['emb']).all()
+            for out in genot.DualEncoder(small(1), small(2), device=device, epochs=3, pca_n=16,
+                                         datatype=datatype).train_encoder():
+                assert np.isfinite(out.obsm['emb']).all()
+
+    def rerun():
+        a = small()
+        genot.Encoder(a, device=device, epochs=1, pca_n=16)
+        assert genot.Encoder(a, device=device, epochs=1, pca_n=8).features.shape[1] == 8
+        sub = a[:100].copy()
+        assert genot.Encoder(sub, device=device, epochs=1, pca_n=16).train_encoder().obsm['emb'].shape == (100, 16)
+
+    def decoder_single_cell_batch():
+        a, b = small(1)[:129].copy(), small(2)[:129].copy()
+        for x in (a, b):
+            x.obsm['emb'] = np.random.rand(x.n_obs, 16).astype(np.float32)
+        dec = genot.Decoder(16, a.n_vars)
+        dec.train_decoder(a, b, dec, epochs=1, batch_size=32, device=device)
+
+    def mismatched_genes():
+        a, b = small(1), small(2)
+        b = b[:, b.var_names[::-1]].copy()
+        expect_error(lambda: genot.DualEncoder(a, b, device=device, pca_n=16))
+
+    def unknown_method():
+        a = small()
+        a.obsm['emb'] = np.random.rand(a.n_obs, 16)
+        expect_error(lambda: clustering(a, 4, method='mclsut'))
+
+    def ssim_rendering():
+        a, b = small(1)[:, :2].copy(), small(1)[:, :2].copy()
+        ssim, _ = compare_spatial_expression_all_genes(a, 'a', b, 'b', output_csv=None, plot_file=None)
+        assert ssim > 0.999, f'SSIM of identical slices is {ssim}'
+
+    results = {}
+    for check in (sparse_datatypes, rerun, decoder_single_cell_batch, mismatched_genes, unknown_method,
+                  ssim_rendering):
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                check()
+            results[check.__name__] = None
+        except Exception as e:
+            results[check.__name__] = f'{type(e).__name__}: {e}'
+        print(f"[C.{check.__name__}] {'ok' if results[check.__name__] is None else results[check.__name__]}")
+    ok = not any(results.values())
+    print(f"[C] {'PASS' if ok else 'FAIL'}")
+    return ok, results
+
+
+# =============================================================================
 # main
 # =============================================================================
 
 def main() -> int:
-    print('=== GenOT smoke test (identification + interpolation) ===')
+    print('=== GenOT smoke test (identification + interpolation + input checks) ===')
     device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
     print(f'device={device}  torch={torch.__version__}  cuda={torch.cuda.is_available()}')
 
     a_ok, _ = run_identification(device)
     b_ok, _ = run_interpolation(device)
+    c_ok, _ = run_input_checks(device)
 
     print()
     print('=== summary ===')
     print(f'Task A (identification): {"PASS" if a_ok else "FAIL"}')
     print(f'Task B (interpolation):  {"PASS" if b_ok else "FAIL"}')
-    if a_ok and b_ok:
+    print(f'Task C (input handling): {"PASS" if c_ok else "FAIL"}')
+    if a_ok and b_ok and c_ok:
         print('[smoke] ALL PASS')
         return 0
     print('[smoke] FAIL')

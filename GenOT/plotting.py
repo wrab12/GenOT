@@ -1,8 +1,5 @@
 import numpy as np
 import matplotlib.pyplot as plt
-import warnings
-
-warnings.filterwarnings("ignore")
 import plotly.graph_objects as go
 from sklearn.neighbors import NearestNeighbors
 import scanpy as sc
@@ -434,8 +431,7 @@ def generate_spatial_plot_as_array(
     )
     ax.set_axis_off()
     fig.canvas.draw()
-    image_array_rgb = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
-    image_array_rgb = image_array_rgb.reshape(fig.canvas.get_width_height()[::-1] + (3,))
+    image_array_rgb = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
     plt.close(fig)
     return image_array_rgb
 

@@ -401,7 +401,7 @@ def sparse_mx_to_torch_sparse_tensor(sparse_mx: sp.spmatrix) -> torch.sparse.Flo
     # Get the shape of the sparse matrix
     shape = torch.Size(sparse_mx.shape)
     # Create a PyTorch sparse tensor
-    return torch.sparse.FloatTensor(indices, values, shape)
+    return torch.sparse_coo_tensor(indices, values, shape)
 
 
 def preprocess_adj_sparse(adj: np.ndarray) -> torch.sparse.FloatTensor:

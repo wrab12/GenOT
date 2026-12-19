@@ -14,6 +14,15 @@ from scipy.sparse import issparse
 from scipy.sparse import csc_matrix, csr_matrix
 
 
+def _check_same_genes(adata1, adata2):
+    """Check that both datasets have the same genes in the same order."""
+    if not adata1.var_names.equals(adata2.var_names):
+        raise ValueError(
+            "adata1 and adata2 must contain the same genes in the same order. Align them first:\n"
+            "    genes = adata1.var_names.intersection(adata2.var_names)\n"
+            "    adata1, adata2 = adata1[:, genes].copy(), adata2[:, genes].copy()")
+
+
 class Encoder():
     def __init__(self,
                  adata,
@@ -90,17 +99,13 @@ class Encoder():
         if not adata.uns.get('genot_preprocessed', False):
             preprocess(self.adata)
 
-        if 'adj' not in adata.obsm.keys():
-            if self.datatype in ['Stereo', 'Slide']:
-                construct_interaction_KNN(self.adata)
-            else:
-                construct_interaction(self.adata)
-
-        if 'label_CSL' not in adata.obsm.keys():
-            add_contrastive_label(self.adata)
-
-        if 'feat' not in adata.obsm.keys():
-            get_feature(self.adata, n_components=self.pca_n)
+        # Build the graph and features from the current spots, genes, pca_n and datatype
+        if self.datatype in ['Stereo', 'Slide']:
+            construct_interaction_KNN(self.adata)
+        else:
+            construct_interaction(self.adata)
+        add_contrastive_label(self.adata)
+        get_feature(self.adata, n_components=self.pca_n)
 
         self.features = torch.FloatTensor(self.adata.obsm['feat'].copy()).to(self.device)
         self.features_a = torch.FloatTensor(self.adata.obsm['feat_a'].copy()).to(self.device)
@@ -211,6 +216,8 @@ class DualEncoder():
         self.beta = beta
         self.datatype = datatype
 
+        _check_same_genes(adata1, adata2)
+
         # Ensure reproducibility
         self._fix_seed()
 
@@ -248,19 +255,16 @@ class DualEncoder():
                 preprocess(adata)
 
             # Construct spatial neighborhood graph
-            if 'adj' not in adata.obsm.keys():
-                if self.datatype in ['Stereo', 'Slide']:
-                    construct_interaction_KNN(adata)
-                else:
-                    construct_interaction(adata)
+            if self.datatype in ['Stereo', 'Slide']:
+                construct_interaction_KNN(adata)
+            else:
+                construct_interaction(adata)
 
             # Add contrastive learning labels
-            if 'label_CSL' not in adata.obsm.keys():
-                add_contrastive_label(adata)
+            add_contrastive_label(adata)
 
-            # Extract features using PCA
-            if 'feat' not in adata.obsm.keys():
-                get_feature2(adata, pca_model=Dualpca)
+            # Extract features with the PCA shared by both datasets
+            get_feature2(adata, pca_model=Dualpca)
 
             # Convert numpy arrays to PyTorch tensors
             self._convert_to_tensor(adata, f'dataset{i + 1}')
@@ -487,6 +491,8 @@ class Decoder(nn.Module):
             The trained decoder.
         """
 
+        _check_same_genes(adata1, adata2)
+
         # Extract embeddings and original features
         embedding1 = torch.tensor(adata1.obsm["emb"], dtype=torch.float32)
         embedding2 = torch.tensor(adata2.obsm["emb"], dtype=torch.float32)
@@ -496,8 +502,11 @@ class Decoder(nn.Module):
         # Create datasets and dataloaders
         dataset1 = TensorDataset(embedding1, raw_features1)
         dataset2 = TensorDataset(embedding2, raw_features2)
-        loader1 = DataLoader(dataset1, batch_size=batch_size, shuffle=True)
-        loader2 = DataLoader(dataset2, batch_size=batch_size, shuffle=True)
+        # BatchNorm uses at least two cells per batch
+        loader1, loader2 = [
+            DataLoader(dataset, batch_size=batch_size, shuffle=True,
+                       drop_last=len(dataset) > batch_size and len(dataset) % batch_size == 1)
+            for dataset in (dataset1, dataset2)]
 
         # Move decoder to device
         decoder = decoder.to(device)

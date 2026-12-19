@@ -13,9 +13,7 @@ from paste2 import PASTE2, projection
 import matplotlib.pyplot as plt
 import torch
 from somde import SomNode
-import warnings
 from scipy.optimize import linear_sum_assignment
-warnings.filterwarnings("ignore")
 import plotly.graph_objects as go
 from sklearn.neighbors import NearestNeighbors
 from scipy.spatial import Delaunay
@@ -69,6 +67,10 @@ def mclust_R(adata, num_cluster, modelNames='EEE', used_obsm='emb_pca', random_s
     return adata
 
 
+CLUSTERING_METHODS = ('mclust', 'leiden', 'louvain', 'kmeans', 'minibatch_kmeans', 'agglomerative', 'spectral',
+                      'birch', 'gaussian_mixture')
+
+
 def clustering(adata, n_clusters=7, radius=50, search=True, method='mclust', start=0.1, end=3.0, increment=0.01,
                refinement=False):
     """\
@@ -82,10 +84,9 @@ def clustering(adata, n_clusters=7, radius=50, search=True, method='mclust', sta
         The number of clusters. The default is 7.
     radius : int, optional
         The number of neighbors considered during refinement. The default is 50.
-    key : string, optional
-        The key of the learned representation in adata.obsm. The default is 'emb'.
     method : string, optional
-        The tool for clustering. Supported tools include 'mclust', 'leiden', and 'louvain'. The default is 'mclust'. 
+        The tool for clustering: 'mclust', 'leiden', 'louvain', 'kmeans', 'minibatch_kmeans', 'agglomerative',
+        'spectral', 'birch' or 'gaussian_mixture'. The default is 'mclust'.
     start : float
         The start value for searching. The default is 0.1.
     end : float 
@@ -100,6 +101,9 @@ def clustering(adata, n_clusters=7, radius=50, search=True, method='mclust', sta
     None.
 
     """
+
+    if method not in CLUSTERING_METHODS:
+        raise ValueError(f"Unknown clustering method '{method}'. Choose one of: {', '.join(CLUSTERING_METHODS)}")
 
     pca = PCA(n_components=16, random_state=42)
     embedding = pca.fit_transform(adata.obsm['emb'].copy())

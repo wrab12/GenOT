@@ -288,7 +288,7 @@ def dense_to_sparse(adj_matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
     Parameters
     ----------
     adj_matrix : torch.Tensor
-        A dense adjacency matrix. Shape: (num_nodes, num_nodes)
+        A dense or sparse COO adjacency matrix. Shape: (num_nodes, num_nodes)
 
     Returns
     -------
@@ -296,6 +296,11 @@ def dense_to_sparse(adj_matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
         - edge_index: Graph connectivity in COO format. Shape: (2, num_edges)
         - edge_weight: Corresponding edge weights. Shape: (num_edges,)
     """
+    if adj_matrix.is_sparse:
+        # datatype='Stereo' / 'Slide' passes a sparse COO tensor
+        adj_matrix = adj_matrix.coalesce()
+        return adj_matrix.indices(), adj_matrix.values()
+
     # Find the indices where the adjacency matrix has non-zero values
     edge_index = adj_matrix.nonzero(as_tuple=True)
     # Get the corresponding edge weights (values)
