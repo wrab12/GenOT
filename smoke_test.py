@@ -2,11 +2,10 @@
 GenOT smoke test (identification + interpolation + input checks, synthetic data)
 =================================================================================
 
-This is a regression / integration smoke test, NOT a performance benchmark.
-The goal is to run both main GenOT task chains end-to-end on a small
-synthetic spatial-transcriptomics dataset in about a minute. Any crash or
-behavioural regression in any part of the pipeline causes a non-zero exit
-code, so the script is suitable as:
+This regression / integration smoke test runs both main GenOT task chains
+end-to-end on a small synthetic spatial-transcriptomics dataset in about a
+minute. Any crash or behavioural regression in any part of the pipeline
+causes a non-zero exit code, so the script is suitable as:
 
   - A post-edit sanity check after changing source or upgrading dependencies
   - A minimal CI job (GitHub Actions, local pre-push hook)
@@ -58,23 +57,17 @@ Synthetic data shape
   for domain d, gene indices [d*n_markers_per_domain, (d+1)*n_markers_per_domain)
   have Poisson rate = marker_rate inside Qd and = baseline_rate everywhere
   else. All non-marker genes are Poisson(baseline_rate) everywhere. The
-  default signal ratio (15:1) is intentionally clean.
-- The signal is "too clean to fail" on purpose: a smoke test should only
-  verify the pipeline runs and goes in the right direction, not whether
-  the method handles realistic noise (that is what the paper benchmarks
-  are for).
+  default signal ratio is 15:1, so a failed check points to the pipeline.
 - Task B uses three slices generated with different seeds. They share the
-  marker layout and coordinate grid, so we deliberately skip PASTE2
-  alignment (PASTE2 is an external dependency with its own tests).
+  marker layout and coordinate grid, so they are already aligned.
 
 Pass thresholds
 ---------------
 - Task A: ARI >= 0.30 (typically lands at 1.0 with this synthetic signal)
 - Task B: discrimination_ratio >= 1.5 (typically 2.5 ~ 3.5), for the dense
   and for the chunked OT
-Both thresholds are deliberately well below what the synthetic data should
-yield. They tolerate random init jitter but FAIL hard if any link in the
-chain "learns nothing".
+The thresholds leave room for random initialization and catch a broken link
+anywhere in the chain.
 
 Environment prerequisites
 -------------------------
@@ -208,7 +201,7 @@ def run_identification(device: torch.device) -> tuple[bool, dict]:
         actually train; the pip wheel can be a "load only" shell that fails
         at retrain time)
       - GenOT main package must be importable (handled via sys.path above)
-      - PyTorch (optionally CUDA; falls back to CPU which is slower)
+      - PyTorch (optionally CUDA; falls back to CPU)
       - rpy2 must reach R, and R must have library(mclust) available
     """
     print('\n=== Task A: spatial domain identification ===')
@@ -409,8 +402,7 @@ def run_interpolation(
     n_bary = adata3.n_obs  # number of interpolated points = target slice size
 
     # --- Fused GW barycenter on spatial coordinates -------------------------
-    # max_iter=5 cuts the FGW iterations down. The smoke test does not need
-    # full convergence; it only needs the call to run and return useful output.
+    # max_iter=5 keeps the smoke test short.
     t0 = time.time()
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')

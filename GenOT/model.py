@@ -216,8 +216,8 @@ class CombUnweighted(MessagePassing):
         Additional arguments passed to the base MessagePassing class.
     """
     def __init__(self, K: Optional[int] = 1,
-                 cached: Optional[bool] = False, # Note: `cached` not used in this specific implementation.
-                 bias: Optional[bool] = True, # Note: `bias` not used in this specific implementation, as no linear transformation is applied.
+                 cached: Optional[bool] = False, # reserved
+                 bias: Optional[bool] = True, # reserved
                  **kwargs):
         super(CombUnweighted, self).__init__(aggr='add', **kwargs)
         self.K = K
@@ -486,13 +486,13 @@ class MGCN2(nn.Module):
 
         # --- Main Path (Original Features) ---
         z = F.dropout(feat, self.dropout, self.training)
-        z = self.conv1(z, edge_index, edge_weight) # Note: `edge_weight` was missing here in original `MGCN2` implementation
+        z = self.conv1(z, edge_index, edge_weight) # K-hop feature aggregation
         z = self.gat_conv1(z, edge_index, edge_weight)
         z = self.act(z)
 
         # --- Auxiliary Path (Augmented Features) ---
         z_a = F.dropout(feat_a, self.dropout, self.training)
-        z_a = self.conv1(z_a, edge_index, edge_weight) # Note: `edge_weight` was missing here in original `MGCN2` implementation
+        z_a = self.conv1(z_a, edge_index, edge_weight) # K-hop feature aggregation
         z_a = self.gat_conv1(z_a, edge_index, edge_weight)
         z_a = self.act(z_a)
 

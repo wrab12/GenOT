@@ -37,7 +37,7 @@ def mclust_R(adata, num_cluster, modelNames='EEE', used_obsm='emb_pca', random_s
     r_random_seed(random_seed)
     rmclust = robjects.r['Mclust']
 
-    # bug fix series for rpy2 3.5.x + R mclust 6.x:
+    # Build the R matrix explicitly (rpy2 3.5.x + R mclust 6.x):
     # (a) numpy2rpy(2D_ndarray) returns a FloatSexpVector WITHOUT a `dim`
     #     attribute, so R sees a 1D vector and Mclust fails with
     #     "Error in dimnames(x) <- dn :
@@ -398,7 +398,7 @@ def find_nearest_neighbors(source_points, target_points, nn_method='kdtree'):
     For each point in source_points, find its nearest neighbor in target_points.
     Returns the indices of nearest neighbors in target_points.
 
-    nn_method: 'kdtree' searches with a KD-tree, 'brute' computes the full distance matrix. Both searches are exact.
+    nn_method: 'kdtree' searches with a KD-tree, 'brute' computes the full distance matrix.
     """
     if nn_method == 'kdtree':
         return cKDTree(target_points).query(source_points)[1]
