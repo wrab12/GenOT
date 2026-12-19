@@ -18,6 +18,7 @@ GenOT: Generative optimal transport enables spatiotemporal interpolation and gen
    Tutorial 6_DLPFC_interpolation
    Tutorial 7_MOSTA_integration
    Tutorial 8_Diff_Tech_MOSTA_integration
+   Tutorial 9_Chunked_OT
    data
    credits
 

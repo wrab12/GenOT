@@ -6,7 +6,7 @@ Spatial transcriptomics (ST) technologies have revolutionized the analysis of sp
 
 ## Updates
 
-- **Dec 2026**: chunked OT for large slices. `interpolate_barycenter(..., block_size=500)` in `GenOT/OTutils.py` runs the interpolation OT inside paired spatial blocks in parallel, so slices with 10,000+ cells take under a minute per interpolated slice (see Tutorial 6).
+- **Dec 2026**: chunked OT for large slices. `interpolate_barycenter(..., block_size=500)` in `GenOT/OTutils.py` runs the interpolation OT inside paired spatial blocks in parallel, so slices with 10,000+ cells take under a minute per interpolated slice (see Tutorial 9).
 
 ## Repository Structure
 
@@ -21,7 +21,7 @@ GenOT/
 │   ├── utils.py            # Clustering (mclust/leiden, etc.), spatial alignment (PASTE2/ICP), marker-gene color alignment
 │   └── plotting.py         # Visualization functions
 │
-├── Tutorial/               # 8 Jupyter tutorials reproducing the paper's experiments
+├── Tutorial/               # 9 Jupyter tutorials reproducing the paper's experiments
 │   ├── Tutorial 1_DLPFC.ipynb                          # Spatial domain identification (10x Visium)
 │   ├── Tutorial 2_MOSTA.ipynb                          # Spatial domain identification (Stereo-seq)
 │   ├── Tutorial 3_Mouse_Hippocampus.ipynb             # Mouse hippocampus
@@ -29,7 +29,8 @@ GenOT/
 │   ├── Tutorial 5_Mouse_Brain_Merge_...ipynb          # Anterior–posterior brain slice merging
 │   ├── Tutorial 6_DLPFC_interpolation.ipynb           # Spatiotemporal interpolation
 │   ├── Tutorial 7_MOSTA_integration.ipynb             # Cross-slice integration
-│   └── Tutorial 8_Diff_Tech_MOSTA_integration.ipynb   # Cross-platform integration
+│   ├── Tutorial 8_Diff_Tech_MOSTA_integration.ipynb   # Cross-platform integration
+│   └── Tutorial 9_Chunked_OT.ipynb                    # Chunked OT for large slices
 │
 ├── Data/                   # Data instructions (no actual data; download links only)
 │   └── README.md
